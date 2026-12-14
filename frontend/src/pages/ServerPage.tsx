@@ -1,9 +1,11 @@
 import { useState, type ReactNode } from 'react'
-import { useServer } from '../api/queries'
+import { useOverview, useServer } from '../api/queries'
 import type { ContainerUsage, ServerStats } from '../api/types'
 import { Meter } from '../components/Meter'
 import { Sparkline } from '../components/Sparkline'
+import { AppLink } from '../desktop/AppLink'
 import { formatBytes, formatDuration, formatPercent, formatRate } from '../lib/format'
+import { memoryByApp } from '../lib/usage'
 
 function historyLabel(stats: ServerStats) {
   const minutes = Math.round((stats.history.ts.length * stats.history.interval_seconds) / 60)
@@ -125,6 +127,8 @@ export function ServerPage() {
         </Tile>
       </div>
 
+      <MemoryByApp usage={stats.containers} memory={memory} />
+
       <ContainerUsageTable usage={stats.containers} memoryTotal={memory?.total ?? null} />
 
       {network && network.length > 0 && (
@@ -184,6 +188,92 @@ function DockerDisk({ stats }: { stats: ServerStats }) {
         ))}
       </tbody>
     </table>
+  )
+}
+
+/** Which app is using the server's memory: every compose project, heaviest first. */
+function MemoryByApp({ usage, memory }: { usage: ContainerUsage[]; memory: ServerStats['memory'] }) {
+  const overview = useOverview()
+  const registered = new Map(overview.data?.projects.map((p) => [p.compose_project, p]))
+  const self = overview.data?.unmanaged.find((g) => g.is_self)?.compose_project
+  const apps = memoryByApp(usage)
+  const total = memory?.total ?? null
+  // What the host counts as used beyond the containers: the system, Docker itself, nginx.
+  const rest = memory ? memory.used - apps.reduce((sum, a) => sum + a.memory, 0) : 0
+  const share = (bytes: number) => (total ? formatPercent((bytes / total) * 100) : '—')
+
+  return (
+    <section className="card">
+      <div className="card-head">
+        <span className="card-title">Memory by app</span>
+        <span className="muted small">
+          Each app's running containers added up. Open an app to restart or stop it.
+        </span>
+      </div>
+      {apps.length === 0 ? (
+        <p className="muted pad">No running containers.</p>
+      ) : (
+        <div className="table-wrap">
+          <table className="table">
+            <thead>
+              <tr>
+                <th>App</th>
+                <th className="num">Containers</th>
+                <th className="num">Memory</th>
+                <th>Share of the server</th>
+              </tr>
+            </thead>
+            <tbody>
+              {apps.map((app) => {
+                const project = app.project === null ? undefined : registered.get(app.project)
+                const name = project?.display_name ?? app.project ?? 'Standalone containers'
+                return (
+                  <tr key={app.project ?? '(none)'}>
+                    <td>
+                      {project ? (
+                        <AppLink to={{ app: 'project', slug: project.slug }} className="strong">
+                          {name}
+                        </AppLink>
+                      ) : (
+                        <span className="strong">{name}</span>
+                      )}
+                      {(project?.is_self || (app.project !== null && app.project === self)) && (
+                        <span className="muted small"> · this panel</span>
+                      )}
+                      {!project && app.project !== null && app.project !== self && (
+                        <span className="muted small"> · not imported</span>
+                      )}
+                    </td>
+                    <td className="num">{app.containers}</td>
+                    <td className="num">{formatBytes(app.memory)}</td>
+                    <td className="small">
+                      {total ? (
+                        <div className="limit share">
+                          <Meter used={app.memory} total={total} label={`${name} share of server memory`} />
+                          <span className="muted">{share(app.memory)}</span>
+                        </div>
+                      ) : (
+                        <span className="muted">—</span>
+                      )}
+                    </td>
+                  </tr>
+                )
+              })}
+              {rest > 0 && (
+                <tr>
+                  <td className="muted">System and everything outside containers</td>
+                  <td className="num" />
+                  <td className="num">{formatBytes(rest)}</td>
+                  <td className="small">
+                    <span className="muted">{share(rest)}</span>
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
   )
 }
 

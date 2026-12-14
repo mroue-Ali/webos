@@ -692,6 +692,10 @@ a:focus-visible {
   flex: none;
 }
 
+.limit.share .meter {
+  width: 160px;
+}
+
 .mini-table {
   width: 100%;
   border-collapse: collapse;
