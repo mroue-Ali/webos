@@ -7,6 +7,10 @@ services:
     build: .
     image: webos:local
     restart: unless-stopped
+    # The panel idles around 100 MB. If a bug ever makes it grow, the kernel kills it here
+    # and Docker restarts it, instead of the panel starving every other project of memory.
+    mem_limit: ${WEBOS_MEMORY_LIMIT:-512m}
+    memswap_limit: ${WEBOS_MEMORY_LIMIT:-512m}  # the same value: no swap on top
     user: "${WEBOS_UID:-1001}:${WEBOS_GID:-1001}"
     env_file: .env
     environment:

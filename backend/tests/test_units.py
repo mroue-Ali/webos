@@ -1,3 +1,6 @@
+import asyncio
+from collections.abc import AsyncIterator
+
 import pyotp
 import pytest
 from sqlalchemy import exc, text
@@ -13,6 +16,7 @@ from webos.docker_api import (
 )
 from webos.security import totp
 from webos.security.throttle import LoginThrottle
+from webos.sse import SseEvent, _stream
 
 
 def test_audit_log_is_append_only(authed: Env) -> None:
@@ -99,3 +103,39 @@ def test_port_exposure() -> None:
     assert PortBinding("::", 3306, 3306, "tcp").public
     assert not PortBinding("127.0.0.1", 80, 8001, "tcp").public
     assert not PortBinding("", 80, None, "tcp").public
+
+
+def test_dropped_stream_lets_its_source_finish_closing() -> None:
+    """A browser that goes away must not abort the cleanup of the Docker stream behind it.
+
+    On disconnect the server cancels the response over and over until it has unwound. If
+    that cancellation reaches the task reading from Docker a second time, the reader is
+    interrupted while closing its connection, which then stays open and keeps buffering
+    the container's output in memory for good.
+    """
+
+    async def scenario() -> bool:
+        closed = asyncio.Event()
+
+        async def source() -> AsyncIterator[SseEvent]:
+            try:
+                yield "line", {}, None
+                await asyncio.sleep(3600)  # waiting for Docker to send more
+            finally:
+                for _ in range(5):  # closing a connection takes a few turns of the loop
+                    await asyncio.sleep(0)
+                closed.set()
+
+        async def browser() -> None:
+            async for _chunk in _stream(source(), lambda: True):
+                pass
+
+        response = asyncio.create_task(browser())
+        await asyncio.sleep(0.05)  # the stream is open and idle
+        while not response.done():  # what a task group does to a disconnected response
+            response.cancel()
+            await asyncio.sleep(0)
+        await asyncio.sleep(0.05)
+        return closed.is_set()
+
+    assert asyncio.run(scenario())

@@ -175,6 +175,7 @@ All settings are environment variables, set in `.env` (see [.env.example](.env.e
 | `WEBOS_ALLOWED_ORIGINS` | `http://localhost:9000` | Exact origin(s) you open the panel at, comma-separated. |
 | `WEBOS_UID` / `WEBOS_GID` | `1001` | Host user the container runs as. |
 | `WEBOS_PORT` | `9000` | Loopback port. |
+| `WEBOS_MEMORY_LIMIT` | `512m` | Memory cap for the panel's container. Past it, Docker restarts the panel. |
 | `WEBOS_SESSION_IDLE_MINUTES` | `30` | Sign out after this long without activity. |
 | `WEBOS_SESSION_MAX_HOURS` | `12` | Sign out after this long regardless. |
 | `WEBOS_COOKIE_SECURE` | `true` | Only set to `false` for a plain-HTTP address other than localhost. |

@@ -1,7 +1,6 @@
 """Server-Sent Events: live container events and log lines."""
 
 import asyncio
-import contextlib
 import json
 import logging
 import time
@@ -21,6 +20,9 @@ RECONNECT_MS = 3000
 # (event name, JSON-serialisable data, optional event id)
 SseEvent = tuple[str, object, str | None]
 _DONE = object()
+# Pumps still closing their source. The event loop keeps only weak references to tasks, so
+# without this one could be garbage-collected halfway through.
+_closing: set[asyncio.Task[None]] = set()
 
 
 def format_event(event: str, data: object, event_id: str | None = None) -> str:
@@ -73,9 +75,16 @@ async def _stream(
                 event, data, event_id = cast(SseEvent, item)
                 yield format_event(event, data, event_id)
     finally:
+        # Cancel the pump once and let it finish alone. Never `await task` here: when the
+        # browser goes away this generator is itself being cancelled, repeatedly, and a
+        # cancelled `await task` passes each cancellation on to the pump. The second one
+        # lands while the pump is closing its Docker connection, which then stays open and
+        # buffers the container's output in memory until the panel runs out of it.
+        # asyncio.wait never cancels what it waits for.
         task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await task
+        _closing.add(task)
+        task.add_done_callback(_closing.discard)
+        await asyncio.wait({task})
 
 
 def sse_response(
